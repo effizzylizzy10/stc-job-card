@@ -6,11 +6,50 @@ android {
         applicationId 'com.smarttech.jobcard'
         minSdk 24
         targetSdk 34
-        versionCode 2
-        versionName '1.1'
+        versionCode 3
+        versionName '1.2'
     }
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17
         targetCompatibility JavaVersion.VERSION_17
     }
 }
+
+// Packs the receipt website into the APK so the Receipt tab needs no internet.
+def host = 'smartreceiptgenerator.netlify.app'
+tasks.register('packReceiptSite') {
+    doLast {
+        def start = new URI("https://$host/receipt/")
+        def queue = [start.toString()]
+        def seen = [] as Set
+        while (queue) {
+            def url = new URI(queue.remove(0))
+            def path = url.path ?: '/'
+            if (path.endsWith('/')) path += 'index.html'
+            def name = (url.host == host ? "web$path" : "web/ext/${url.host}$path").toString()
+            if (!seen.add(name)) continue
+            def target = file("src/main/assets/$name")
+            try {
+                def bytes = url.toURL().bytes
+                target.parentFile.mkdirs()
+                target.bytes = bytes
+            } catch (IOException e) {
+                if (seen.size() == 1) throw e
+                continue
+            }
+            if (url.host == host && name ==~ /.*\.(html|js|css|json|webmanifest)/) {
+                def text = target.getText('UTF-8')
+                // Files on the same site, then scripts and styles loaded from elsewhere.
+                def links = (text =~ /["'(]([A-Za-z0-9_.\/-]+\.(?:js|css|png|jpe?g|svg|webp|ico|json|woff2?|ttf|webmanifest))["')?]/).collect { it[1] }
+                links += (text =~ /<(?:script|link)[^>]+(?:src|href)=["'](https:\/\/[^"'\s]+\.(?:js|css)(?:\?[^"'\s]*)?|https:\/\/cdn\.tailwindcss\.com[^"'\s]*)["']/).collect { it[1] }
+                links.each { link ->
+                    [url, start].each { base ->
+                        try { queue << base.resolve(link as String).toString() } catch (IllegalArgumentException ignored) {}
+                    }
+                }
+            }
+        }
+        println "Packed ${seen.size()} receipt files"
+    }
+}
+afterEvaluate { preBuild.dependsOn 'packReceiptSite' }

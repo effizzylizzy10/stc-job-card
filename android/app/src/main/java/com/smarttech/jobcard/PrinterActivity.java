@@ -19,15 +19,20 @@ import android.util.Base64;
 import android.view.View;
 import android.view.ViewGroup;
 import android.webkit.JavascriptInterface;
+import android.webkit.MimeTypeMap;
+import android.webkit.ServiceWorkerClient;
+import android.webkit.ServiceWorkerController;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceError;
 import android.webkit.WebResourceRequest;
+import android.webkit.WebResourceResponse;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.Button;
 import android.widget.LinearLayout;
 import android.widget.Toast;
+import java.io.IOException;
 import java.io.OutputStream;
 import java.util.ArrayList;
 import java.util.List;
@@ -58,6 +63,29 @@ public class PrinterActivity extends MainActivity {
         buildTabs();
     }
 
+    // Answers requests for the receipt website from files packed inside the APK.
+    private WebResourceResponse bundled(Uri url) {
+        String path = url.getPath();
+        if (path == null) return null;
+        if (path.isEmpty()) path = "/";
+        if (path.endsWith("/")) path += "index.html";
+        String name = HOST.equals(url.getHost()) ? "web" + path : "web/ext/" + url.getHost() + path;
+        try {
+            return new WebResourceResponse(mime(path), "UTF-8", getAssets().open(name));
+        } catch (IOException e) {
+            return null;
+        }
+    }
+
+    private static String mime(String path) {
+        String ext = path.substring(path.lastIndexOf('.') + 1);
+        if (ext.equals("js") || ext.equals("mjs")) return "text/javascript";
+        if (ext.equals("json") || ext.equals("webmanifest")) return "application/json";
+        if (ext.equals("svg")) return "image/svg+xml";
+        String type = MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext);
+        return type != null ? type : "text/html";
+    }
+
     private void buildReceipt() {
         receipt = new WebView(this);
         WebSettings settings = receipt.getSettings();
@@ -65,7 +93,18 @@ public class PrinterActivity extends MainActivity {
         settings.setDomStorageEnabled(true);
         receipt.addJavascriptInterface(new ReceiptPrint(), "ReceiptPrint");
         receipt.setWebChromeClient(Build.VERSION.SDK_INT >= 26 ? jobs.getWebChromeClient() : new WebChromeClient());
+        ServiceWorkerController.getInstance().setServiceWorkerClient(new ServiceWorkerClient() {
+            @Override
+            public WebResourceResponse shouldInterceptRequest(WebResourceRequest request) {
+                return bundled(request.getUrl());
+            }
+        });
         receipt.setWebViewClient(new WebViewClient() {
+            @Override
+            public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
+                return bundled(request.getUrl());
+            }
+
             @Override
             public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
                 Uri url = request.getUrl();
@@ -87,7 +126,7 @@ public class PrinterActivity extends MainActivity {
             public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
                 if (request.isForMainFrame()) {
                     receiptLoaded = false;
-                    say("Receipt needs internet. Connect, then tap Receipt again.");
+                    say("Could not open Receipt. Tap the Receipt tab to try again.");
                 }
             }
         });
