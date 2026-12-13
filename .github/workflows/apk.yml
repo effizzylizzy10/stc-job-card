@@ -1,0 +1,26 @@
+name: Build APK
+on: [push, workflow_dispatch]
+permissions:
+  contents: write
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+      - run: |
+          A=android/app/src/main/assets
+          mkdir -p $A
+          cp index.html app.js android/android.js $A/
+          sed -i 's#<script src="/app.js"></script>#<script src="app.js"></script><script src="android.js"></script>#' $A/index.html
+          gradle -p android assembleDebug
+          cp android/app/build/outputs/apk/debug/app-debug.apk STC-Job-Card.apk
+          gh release create "v${{ github.run_number }}" STC-Job-Card.apk --notes "Offline Android app"
+        env:
+          GH_TOKEN: ${{ github.token }}
