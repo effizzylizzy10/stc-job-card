@@ -2,71 +2,85 @@ window.print = () => Android.print();
 window.open = url => Android.open(url);
 document.querySelector('#exp').onclick = () => Android.save(JSON.stringify(jobs));
 
+// 58 mm paper prints 48 mm wide, which is 384 dots. M keeps ink off the edges.
 function receipt() {
-  const W = 384, c = document.createElement('canvas'), x = c.getContext('2d'), ops = [];
+  const W = 384, M = 6, R = W - M, c = document.createElement('canvas'), x = c.getContext('2d'), ops = [];
   let y = 8;
-  const font = (size, bold) => (bold ? 'bold ' : '') + size + 'px sans-serif';
-  function text(str, size = 24, bold = false, center = false) {
+  const font = (size, bold) => (bold ? '700 ' : '500 ') + size + 'px sans-serif';
+  const step = size => Math.round(size * 1.3);
+  const put = (str, size, bold, align, at) => ops.push(() => {
     x.font = font(size, bold);
+    x.textAlign = align;
+    x.fillText(str, align === 'left' ? M : align === 'right' ? R : W / 2, at);
+  });
+  function text(str, size = 24, bold = false, align = 'left') {
+    x.font = font(size, bold);
+    const next = t => { put(t, size, bold, align, y + size); y += step(size); };
     for (const para of String(str).split('\n')) {
       let line = '';
-      const put = t => {
-        const at = y + size;
-        ops.push(() => { x.font = font(size, bold); x.textAlign = center ? 'center' : 'left'; x.fillText(t, center ? W / 2 : 0, at); });
-        y += Math.round(size * 1.3);
-      };
       for (const ch of para) {
-        if (x.measureText(line + ch).width > W) {
+        if (x.measureText(line + ch).width > R - M) {
           const cut = line.lastIndexOf(' ');
-          if (cut > 0) { put(line.slice(0, cut)); line = line.slice(cut + 1) + ch; }
-          else { put(line); line = ch; }
+          if (cut > 0) { next(line.slice(0, cut)); line = line.slice(cut + 1) + ch; }
+          else { next(line); line = ch; }
         } else line += ch;
       }
-      put(line);
+      next(line);
     }
   }
   function pair(a, b, size = 24, bold = false) {
     x.font = font(size, bold);
-    if (x.measureText(a + '  ' + b).width > W) { text(a, size, bold); a = ''; }
-    const at = y + size;
-    ops.push(() => { x.font = font(size, bold); x.textAlign = 'left'; x.fillText(a, 0, at); x.textAlign = 'right'; x.fillText(b, W, at); });
-    y += Math.round(size * 1.3);
+    if (x.measureText(a + '  ' + b).width > R - M) { text(a, size, bold); a = ''; }
+    put(a, size, bold, 'left', y + size);
+    put(b, size, bold, 'right', y + size);
+    y += step(size);
   }
-  const rule = () => { const at = y + 6; ops.push(() => x.fillRect(0, at, W, 2)); y += 16; };
+  const rule = () => { const at = y + 6; ops.push(() => x.fillRect(M, at, R - M, 2)); y += 16; };
   const field = (label, value) => { if (value) text(label + ': ' + value); };
+  const cash = n => (set.cur || '') + n.toLocaleString('en-NG', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const day = v => v && new Date(v + 'T00:00').toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
   const s = sums();
 
-  text(set.name || 'Smart Tech', 34, true, true);
-  if (set.info) text(set.info, 22, false, true);
+  text(set.name || 'Smart Tech', 32, true, 'center');
+  if (set.info) text(set.info, 22, false, 'center');
   rule();
-  text('JOB CARD ' + $('#no').textContent, 28, true, true);
-  field('Date', f.date.value); field('Status', f.status.value);
+  text('Job card ' + $('#no').textContent, 28, true, 'center');
+  field('Date', day(f.date.value));
+  field('Status', f.status.value);
   if (f.priority.value !== 'Normal') field('Priority', f.priority.value);
-  field('Due', f.due.value);
+  field('Due', day(f.due.value));
   rule();
-  field('Client', f.client.value); field('Phone', f.phone.value); field('Address', f.address.value);
+  field('Client', f.client.value);
+  field('Phone', f.phone.value);
+  field('Address', f.address.value);
   for (const [label, v] of [['Job requested', f.job.value], ['Work done', f.work.value]])
     if (v) { rule(); text(label, 24, true); text(v); }
   rule();
   for (const p of parts().filter(p => p.n || p.q || p.p)) {
     text(p.n || 'Part');
-    pair('  ' + (+p.q || 0) + ' x ' + money(+p.p || 0), money((+p.q || 0) * (+p.p || 0)));
+    pair('  ' + (+p.q || 0) + ' x ' + cash(+p.p || 0), cash((+p.q || 0) * (+p.p || 0)));
   }
-  if (+f.labour.value) pair('Labour', money(+f.labour.value));
-  pair('Subtotal', money(s.sub));
-  if (s.tax) pair('Tax ' + f.tax.value + '%', money(s.tax));
-  pair('TOTAL', money(s.t), 30, true);
-  if (+f.deposit.value) pair('Deposit', money(+f.deposit.value));
-  pair('Balance due', money(s.bal), 26, true);
+  if (+f.labour.value) pair('Labour', cash(+f.labour.value));
+  pair('Subtotal', cash(s.sub));
+  if (s.tax) pair('Tax ' + f.tax.value + '%', cash(s.tax));
+  pair('Total', cash(s.t), 30, true);
+  if (+f.deposit.value) pair('Deposit', cash(+f.deposit.value));
+  pair('Balance due', cash(s.bal), 26, true);
   rule();
   field('Technician', f.tech.value);
   text('Client signature:');
-  if (signed) { const at = y; ops.push(() => x.drawImage(cv, 0, at, W, 90)); y += 90; }
-  else y += 70;
+  if (signed) {
+    // Four offset copies thicken the pen line so it survives black and white printing.
+    const at = y;
+    ops.push(() => { for (const [dx, dy] of [[0, 0], [1, 0], [0, 1], [1, 1]]) x.drawImage(cv, M + dx, at + dy, R - M - 1, 86); });
+    y += 90;
+  } else y += 70;
   rule();
 
-  c.width = W; c.height = y + 8;
-  x.fillStyle = '#fff'; x.fillRect(0, 0, W, c.height);
+  c.width = W;
+  c.height = y + 8;
+  x.fillStyle = '#fff';
+  x.fillRect(0, 0, W, c.height);
   x.fillStyle = '#000';
   ops.forEach(op => op());
   return c;
@@ -83,7 +97,7 @@ function escpos(c) {
         let byte = 0;
         for (let bit = 0; bit < 8; bit++) {
           const i = (row * c.width + col * 8 + bit) * 4;
-          if (d[i] * 0.3 + d[i + 1] * 0.59 + d[i + 2] * 0.11 < 160) byte |= 128 >> bit;
+          if (d[i] * 0.3 + d[i + 1] * 0.59 + d[i + 2] * 0.11 < 175) byte |= 128 >> bit;
         }
         out.push(byte);
       }
@@ -94,9 +108,12 @@ function escpos(c) {
   return btoa(bin);
 }
 
-const thermal = document.createElement('button');
-thermal.type = 'button';
-thermal.className = 'main';
-thermal.textContent = 'Print 58mm receipt';
-thermal.onclick = () => Printer.thermal(escpos(receipt()));
-document.querySelector('#print').before(thermal);
+const printButton = document.querySelector('#print');
+printButton.textContent = 'Print job card (58mm)';
+printButton.className = 'main';
+printButton.onclick = () => Printer.thermal(escpos(receipt()));
+const pdfButton = document.createElement('button');
+pdfButton.type = 'button';
+pdfButton.textContent = 'Save as PDF';
+pdfButton.onclick = () => Android.print();
+printButton.after(pdfButton);
