@@ -2,6 +2,17 @@ window.print = () => Android.print();
 window.open = url => Android.open(url);
 document.querySelector('#exp').onclick = () => Android.save(JSON.stringify(jobs));
 
+// IMEI and card fee fields. The card fee is counted like labour.
+f.address.parentElement.insertAdjacentHTML('afterend', '<label>IMEI / serial number<input name="imei"></label>');
+f.labour.parentElement.insertAdjacentHTML('beforebegin', '<label>Card fee<input name="cardfee" type="number" min="0" step="0.01"></label>');
+const baseSums = sums;
+sums = () => {
+  const sub = baseSums().sub + (+f.cardfee.value || 0);
+  const tax = sub * (+f.tax.value || 0) / 100, t = sub + tax;
+  return { sub, tax, t, bal: t - (+f.deposit.value || 0) };
+};
+total();
+
 // 58 mm paper prints 48 mm wide, which is 384 dots. M keeps ink off the edges.
 function receipt() {
   const W = 384, M = 6, R = W - M, c = document.createElement('canvas'), x = c.getContext('2d'), ops = [];
@@ -53,6 +64,7 @@ function receipt() {
   field('Client', f.client.value);
   field('Phone', f.phone.value);
   field('Address', f.address.value);
+  field('IMEI/SN', f.imei.value);
   for (const [label, v] of [['Job requested', f.job.value], ['Work done', f.work.value]])
     if (v) { rule(); text(label, 24, true); text(v); }
   rule();
@@ -60,6 +72,7 @@ function receipt() {
     text(p.n || 'Part');
     pair('  ' + (+p.q || 0) + ' x ' + cash(+p.p || 0), cash((+p.q || 0) * (+p.p || 0)));
   }
+  if (+f.cardfee.value) pair('Card fee', cash(+f.cardfee.value));
   if (+f.labour.value) pair('Labour', cash(+f.labour.value));
   pair('Subtotal', cash(s.sub));
   if (s.tax) pair('Tax ' + f.tax.value + '%', cash(s.tax));
